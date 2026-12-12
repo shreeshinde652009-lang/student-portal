@@ -11,13 +11,14 @@ export default function RegisterPage() {
   const [password, setPassword] = useState('')
   const [message, setMessage] = useState('')
   const [success, setSuccess] = useState(false)
+  const [signedIn, setSignedIn] = useState(false)
   const [canResend, setCanResend] = useState(false)
   const [resending, setResending] = useState(false)
 
   async function register(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setMessage('')
-    const { error } = await createClient().auth.signUp({
+    const { data, error } = await createClient().auth.signUp({
       email,
       password,
       options: {
@@ -28,25 +29,24 @@ export default function RegisterPage() {
 
     if (error) {
       const errorText = error.message.toLowerCase()
-      setCanResend(errorText.includes('rate limit') || errorText.includes('already registered') || errorText.includes('user already') || errorText.includes('email exists') || errorText.includes('over_email_send_rate_limit'))
-      if (errorText.includes('student_capacity_reached') || errorText.includes('capacity')) {
-        setMessage('Registration is closed: 20 student seats are already filled. नोंदणी बंद आहे — २० विद्यार्थ्यांची मर्यादा पूर्ण झाली आहे.')
-      } else if (errorText.includes('email_address_invalid') || errorText.includes('invalid email')) {
+      setCanResend(true)
+      if (errorText.includes('email_address_invalid') || errorText.includes('invalid email')) {
         setMessage('Please enter a valid email address.')
       } else if (errorText.includes('email_address_not_authorized')) {
         setMessage('This email cannot be used for registration right now. Please use an authorized email address.')
       } else if (errorText.includes('already registered') || errorText.includes('user already') || errorText.includes('email exists')) {
-        setMessage('This email is already registered. Please return to the portal and sign in.')
+        setMessage('Unable to complete registration. Try signing in or requesting a confirmation email.')
       } else if (errorText.includes('rate limit') || errorText.includes('over_email_send_rate_limit')) {
         setMessage('Too many registration attempts. Please wait a while and try again.')
       } else if (errorText.includes('password')) {
-        setMessage('Please use a stronger password with at least 6 characters.')
+        setMessage('Please use a stronger password with at least 8 characters.')
       } else {
-        setMessage(`Unable to create account (${error.code ?? 'signup_error'}). Please check your email and password, then try again.`)
+        setMessage('Unable to complete registration right now. Please try again later or contact support.')
       }
       return
     }
 
+    setSignedIn(Boolean(data.session))
     setSuccess(true)
     setCanResend(false)
   }
@@ -79,16 +79,16 @@ export default function RegisterPage() {
               disabled={resending}
               className="mt-4 w-full rounded-lg border border-[#15549a] bg-white px-4 py-3 text-left text-sm font-semibold text-[#15549a] transition hover:bg-[#f4f7fb] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#15549a] disabled:opacity-60"
             >
-              {resending ? 'Sending confirmation...' : 'Already registered or rate-limited? Resend confirmation email'}
+              {resending ? 'Sending confirmation...' : 'Resend confirmation email'}
             </button>
           )}
 
           {success ? (
             <div className="mt-6 flex flex-col items-center gap-4 rounded-xl border border-[#dce6f2] bg-[#f7faff] p-7 text-center">
               <CheckCircle2 aria-hidden="true" className="size-11 text-[#15549a]" />
-              <h2 className="text-xl font-semibold text-[#343434]">Check your email</h2>
-              <p className="text-sm leading-6 text-[#626262]">Your account was created. Confirm your email, then return to the home page to sign in.</p>
-              <a href="/" className="font-semibold text-[#15549a] underline-offset-4 hover:underline">Return to sign in</a>
+              <h2 className="text-xl font-semibold text-[#343434]">{signedIn ? 'You are signed in' : 'Check your email'}</h2>
+              <p className="text-sm leading-6 text-[#626262]">{signedIn ? 'Continue to your student dashboard.' : 'If registration can proceed, check your inbox for a confirmation email. If you already have an account, sign in instead.'}</p>
+              <a href={signedIn ? '/dashboard' : '/'} className="font-semibold text-[#15549a] underline-offset-4 hover:underline">{signedIn ? 'Go to dashboard' : 'Return to sign in'}</a>
             </div>
           ) : (
             <form onSubmit={register} className="mt-5 flex flex-col gap-4">
