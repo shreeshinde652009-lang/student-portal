@@ -213,6 +213,7 @@ export default function CapRegistrationForm({
     }
 
     const uploaded: CapDocument[] = []
+    let uploadFailed = false
     for (const file of selectedFiles) {
       const safeName = file.name.replace(/[^a-zA-Z0-9._-]+/g, '-').slice(-100) || 'document'
       const ownerFolder = application.applicationNumber ?? application.id
@@ -223,7 +224,7 @@ export default function CapRegistrationForm({
       })
 
       if (uploadError) {
-        setFeedback({ kind: 'error', text: 'A document could not be uploaded. Please check your connection and try again.' })
+        uploadFailed = true
         break
       }
 
@@ -238,8 +239,8 @@ export default function CapRegistrationForm({
       })
 
       if (recordError) {
+        uploadFailed = true
         await supabase.storage.from('documents').remove([path])
-        setFeedback({ kind: 'error', text: 'The uploaded file could not be linked to your application. Please try again.' })
         break
       }
 
@@ -257,7 +258,11 @@ export default function CapRegistrationForm({
       setDocuments((current) => [...uploaded, ...current])
       setSelectedFiles([])
       if (fileInput.current) fileInput.current.value = ''
-      setFeedback({ kind: 'success', text: `${uploaded.length} supporting ${uploaded.length === 1 ? 'document was' : 'documents were'} uploaded.` })
+      setFeedback(uploadFailed
+        ? { kind: 'error', text: `${uploaded.length} file(s) uploaded. The remaining document could not be saved; try it again.` }
+        : { kind: 'success', text: `${uploaded.length} supporting ${uploaded.length === 1 ? 'document was' : 'documents were'} uploaded.` })
+    } else if (uploadFailed) {
+      setFeedback({ kind: 'error', text: 'The selected document could not be saved. Please try again.' })
     }
     setBusy(null)
   }
