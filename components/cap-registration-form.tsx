@@ -2,8 +2,9 @@
 
 import { useRef, useState } from 'react'
 import Link from 'next/link'
-import { ArrowLeft, BadgeCheck, CalendarDays, Check, Clock3, FileCheck2, FileUp, LockKeyhole, ShieldCheck } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import { ArrowLeft, BadgeCheck, CalendarDays, Check, ClipboardList, Clock3, FileCheck2, FileUp, LockKeyhole, ShieldCheck } from 'lucide-react'
+import { Button, buttonVariants } from '@/components/ui/button'
+import { formatOptionDateTime } from '@/lib/cap-options'
 import { createClient } from '@/lib/supabase/client'
 
 type JsonRecord = Record<string, unknown>
@@ -38,8 +39,11 @@ type Props = {
   capSetting: null | {
     id: string
     name: string
+    is_active: boolean
     registration_opens_at: string | null
     registration_closes_at: string | null
+    option_form_opens_at: string | null
+    option_form_closes_at: string | null
   }
   moduleEnabled: boolean
   registration: null | {
@@ -47,6 +51,7 @@ type Props = {
     submitted_at: string | null
     cap_setting_id: string
   }
+  hasSavedPreferences: boolean
   documents: CapDocument[]
   dataError: boolean
 }
@@ -74,10 +79,10 @@ function formatFileSize(size: number | null) {
 }
 
 function statusLabel(status: RegistrationStatus) {
-  if (status === 'draft') return 'Draft saved'
-  if (status === 'submitted') return 'Submitted'
-  if (status === 'locked') return 'Locked'
-  return 'Not started'
+  if (status === 'draft') return 'CAP Registration Pending'
+  if (status === 'submitted') return 'CAP Registration Submitted'
+  if (status === 'locked') return 'CAP Registration Locked'
+  return 'CAP Registration Pending'
 }
 
 export default function CapRegistrationForm({
@@ -88,6 +93,7 @@ export default function CapRegistrationForm({
   capSetting,
   moduleEnabled,
   registration,
+  hasSavedPreferences,
   documents: initialDocuments,
   dataError,
 }: Props) {
@@ -107,6 +113,40 @@ export default function CapRegistrationForm({
   const registrationOpen = Boolean(moduleEnabled && capSetting && !beforeOpen && !afterClose)
   const terminalStatus = status === 'submitted' || status === 'locked'
   const canEdit = Boolean(application && registrationOpen && !terminalStatus)
+
+  const registrationSubmitted = status === 'submitted' || status === 'locked'
+  const optionOpensAt = capSetting?.option_form_opens_at ? new Date(capSetting.option_form_opens_at).getTime() : null
+  const optionClosesAt = capSetting?.option_form_closes_at ? new Date(capSetting.option_form_closes_at).getTime() : null
+  const optionBeforeOpen = optionOpensAt !== null && now < optionOpensAt
+  const optionAfterClose = optionClosesAt !== null && now > optionClosesAt
+  const optionWindowOpen = Boolean(moduleEnabled && capSetting?.is_active && !optionBeforeOpen && !optionAfterClose)
+  const canOpenOptionForm = Boolean(application && status === 'submitted' && optionWindowOpen)
+
+  let optionStatusLabel = 'Option Form Not Started'
+  let optionStatusTone: 'open' | 'closed' | 'waiting' = 'waiting'
+  let optionStatusDescription = 'Complete your CET application and submit your CAP Registration to unlock the Option Form.'
+
+  if (application && registrationSubmitted) {
+    if (status !== 'submitted') {
+      optionStatusLabel = 'Option Form Closed'
+      optionStatusTone = 'closed'
+      optionStatusDescription = 'Your CAP Registration is locked, so Option Form preferences can no longer be changed.'
+    } else if (!moduleEnabled || !capSetting || !capSetting.is_active) {
+      optionStatusDescription = 'The Option Form has not been enabled by the admission authority yet.'
+    } else if (optionAfterClose) {
+      optionStatusLabel = 'Option Form Closed'
+      optionStatusTone = 'closed'
+      optionStatusDescription = `The Option Form closed on ${formatOptionDateTime(capSetting.option_form_closes_at)}. Option Form preferences can no longer be changed.`
+    } else if (optionBeforeOpen) {
+      optionStatusDescription = `The Option Form opens on ${formatOptionDateTime(capSetting.option_form_opens_at)} and closes on ${formatOptionDateTime(capSetting.option_form_closes_at)}. You can choose preferences once it opens.`
+    } else {
+      optionStatusLabel = 'Option Form Open'
+      optionStatusTone = 'open'
+      optionStatusDescription = 'Your CAP Registration is submitted. Open the Option Form to choose and save your college and course preferences.'
+    }
+  } else if (application && !registrationSubmitted) {
+    optionStatusDescription = 'Submit your CAP Registration to unlock the Option Form.'
+  }
 
   const personal = application?.personalData ?? {}
   const academic = application?.academicData ?? {}
@@ -413,6 +453,53 @@ export default function CapRegistrationForm({
             </div>
           )}
 
+          <section className="border-t border-border px-5 py-6 sm:px-8 sm:py-7" aria-labelledby="option-form-title">
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+              <div className="flex items-center gap-3">
+                <span className="grid size-10 place-items-center border border-border bg-secondary text-primary"><ClipboardList aria-hidden="true" size={20} /></span>
+                <div>
+                  <h3 id="option-form-title" className="font-semibold text-primary">Option Form</h3>
+                  <p className="text-sm text-muted-foreground">Choose and save your college and course preferences</p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className={`inline-flex items-center gap-2 border px-3 py-2 text-sm font-semibold ${optionStatusTone === 'open' ? 'border-primary/25 bg-primary/5 text-primary' : 'border-border bg-secondary text-foreground'}`} aria-live="polite">
+                  {optionStatusTone === 'open' ? <BadgeCheck aria-hidden="true" size={18} /> : optionStatusTone === 'closed' ? <LockKeyhole aria-hidden="true" size={18} /> : <Clock3 aria-hidden="true" size={18} />}
+                  <span>{optionStatusLabel}</span>
+                </span>
+                {hasSavedPreferences && (
+                  <span className="inline-flex items-center gap-2 border border-border bg-background px-3 py-2 text-sm font-semibold text-primary">
+                    <Check aria-hidden="true" size={16} /> Preferences Saved
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <p className="mt-4 text-sm leading-relaxed text-muted-foreground">{optionStatusDescription}</p>
+
+            {capSetting && status === 'submitted' && (
+              <dl className="mt-4 grid gap-2 text-sm sm:grid-cols-2 sm:gap-4">
+                <div className="flex flex-col gap-1 border-b border-border py-2 sm:flex-row sm:items-start sm:justify-between sm:gap-4"><dt className="text-muted-foreground">Option Form opens</dt><dd className="font-medium sm:text-right">{formatOptionDateTime(capSetting.option_form_opens_at)}</dd></div>
+                <div className="flex flex-col gap-1 border-b border-border py-2 sm:flex-row sm:items-start sm:justify-between sm:gap-4"><dt className="text-muted-foreground">Option Form closes</dt><dd className="font-medium sm:text-right">{formatOptionDateTime(capSetting.option_form_closes_at)}</dd></div>
+              </dl>
+            )}
+
+            <div className="mt-5 flex flex-wrap items-center gap-3">
+              {canOpenOptionForm ? (
+                <Link href="/student/option-form" className={buttonVariants({ className: 'h-10 px-4' })}>
+                  Open Option Form
+                </Link>
+              ) : (
+                <Button type="button" className="h-10 px-4" disabled>
+                  Open Option Form
+                </Button>
+              )}
+              {!canOpenOptionForm && (
+                <p className="text-xs leading-relaxed text-muted-foreground">The Option Form becomes available only after your CAP Registration is submitted, the Option Form is enabled, and its date window is open.</p>
+              )}
+            </div>
+          </section>
+
           {application && (
             <section className="border-t border-border bg-secondary/50 px-5 py-6 sm:px-8 sm:py-7" aria-labelledby="declaration-title">
               <h3 id="declaration-title" className="font-semibold text-primary">Review and submit</h3>
@@ -450,7 +537,6 @@ export default function CapRegistrationForm({
 
           <footer className="flex flex-col gap-3 border-t border-border px-5 py-4 text-xs leading-relaxed text-muted-foreground sm:flex-row sm:items-center sm:justify-between sm:px-8">
             <span>State Common Entrance Test Cell · Student services</span>
-            <Link href="/student/option-form" className="font-semibold text-primary underline underline-offset-4">Open Option Form separately</Link>
           </footer>
         </section>
       </div>

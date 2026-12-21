@@ -4,6 +4,16 @@ import { createClient } from '@/lib/supabase/server'
 
 type JsonRecord = Record<string, unknown>
 
+type CapSetting = {
+  id: string
+  name: string
+  is_active: boolean
+  registration_opens_at: string | null
+  registration_closes_at: string | null
+  option_form_opens_at: string | null
+  option_form_closes_at: string | null
+}
+
 function isModuleEnabled(value: unknown) {
   if (value === true || value === 'true') return true
   if (value && typeof value === 'object' && !Array.isArray(value)) {
@@ -11,6 +21,8 @@ function isModuleEnabled(value: unknown) {
   }
   return false
 }
+
+const capSettingColumns = 'id, name, is_active, registration_opens_at, registration_closes_at, option_form_opens_at, option_form_closes_at'
 
 export default async function CapRegistrationPage() {
   const supabase = await createClient()
@@ -32,7 +44,7 @@ export default async function CapRegistrationPage() {
       .maybeSingle(),
     supabase
       .from('cap_settings')
-      .select('id, name, registration_opens_at, registration_closes_at')
+      .select(capSettingColumns)
       .eq('is_active', true)
       .order('updated_at', { ascending: false })
       .limit(1)
@@ -45,7 +57,9 @@ export default async function CapRegistrationPage() {
   ])
 
   const application = applicationResult.data
+  let capSetting = (settingsResult.data as CapSetting | null) ?? null
   let registration = null
+  let hasSavedPreferences = false
   let documents: Array<{
     id: string
     file_name: string
@@ -54,13 +68,14 @@ export default async function CapRegistrationPage() {
     signed_url: string | null
   }> = []
   let registrationError = false
+  let optionError = false
   let documentsError = false
 
   if (application) {
     const [registrationResult, documentsResult] = await Promise.all([
       supabase
         .from('cap_registrations')
-        .select('status, submitted_at, cap_setting_id')
+        .select('id, status, submitted_at, cap_setting_id')
         .eq('application_id', application.id)
         .maybeSingle(),
       supabase
@@ -81,6 +96,32 @@ export default async function CapRegistrationPage() {
       const { data } = await supabase.storage.from('documents').createSignedUrl(document.storage_path, 3600)
       return { ...document, signed_url: data?.signedUrl ?? null }
     }))
+
+    if (registration) {
+      const [optionsResult, settingResult] = await Promise.all([
+        supabase
+          .from('cap_options')
+          .select('id')
+          .eq('registration_id', registration.id)
+          .limit(1),
+        capSetting && capSetting.id === registration.cap_setting_id
+          ? Promise.resolve({ data: capSetting, error: null })
+          : supabase
+              .from('cap_settings')
+              .select(capSettingColumns)
+              .eq('id', registration.cap_setting_id)
+              .eq('is_active', true)
+              .maybeSingle(),
+      ])
+
+      optionError = Boolean(optionsResult.error)
+      hasSavedPreferences = (optionsResult.data?.length ?? 0) > 0
+      if (settingResult.error) {
+        registrationError = true
+      } else {
+        capSetting = (settingResult.data as CapSetting | null) ?? null
+      }
+    }
   }
 
   const dataError = Boolean(
@@ -89,6 +130,7 @@ export default async function CapRegistrationPage() {
     settingsResult.error ||
     moduleSettingResult.error ||
     registrationError ||
+    optionError ||
     documentsError,
   )
 
@@ -105,9 +147,14 @@ export default async function CapRegistrationPage() {
         academicData: (application.academic_data ?? {}) as JsonRecord,
       } : null}
       profile={profileResult.data}
-      capSetting={settingsResult.data}
+      capSetting={capSetting}
       moduleEnabled={isModuleEnabled(moduleSettingResult.data?.value)}
-      registration={registration}
+      registration={registration ? {
+        status: registration.status as 'draft' | 'submitted' | 'locked' | null,
+        submitted_at: registration.submitted_at,
+        cap_setting_id: registration.cap_setting_id,
+      } : null}
+      hasSavedPreferences={hasSavedPreferences}
       documents={documents}
       dataError={dataError}
     />

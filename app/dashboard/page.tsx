@@ -1,14 +1,16 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { Award, Bell, ClipboardList, ContactRound, FileCog, FileText, HelpCircle, LogOut, MonitorCheck, TicketCheck, UserRound, UserRoundPen, X } from 'lucide-react'
+import { Award, Bell, ContactRound, FileCog, FileText, HelpCircle, LogOut, MonitorCheck, TicketCheck, UserRound, UserRoundPen, X } from 'lucide-react'
+import type { LucideIcon } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 
-const cards = [
+type DashboardCard = [title: string, action: string, icon: LucideIcon]
+
+const cards: DashboardCard[] = [
   ['CET Registration', 'Register Now', MonitorCheck],
   ['Profile', 'Edit Profile', UserRoundPen],
   ['CAP Registration', 'Register Now', ContactRound],
-  ['Option Form', 'Open Option Form', ClipboardList],
   ['MOCK & Psychometric Test', 'Register Now', MonitorCheck],
   ['Help Desk', 'Create or Track Issues', TicketCheck],
   ['Hall Ticket or Admit Card', 'Get Hall Ticket', FileCog],
@@ -16,7 +18,7 @@ const cards = [
   ['Score Card', 'Get Score Card', Award],
   ['ARA', 'Get Details', UserRound],
   ['Notifications', 'Get Details', Bell],
-] as const
+]
 
 export default function DashboardPage() {
   const [user, setUser] = useState<{ id: string; email?: string } | null>(null)
@@ -42,13 +44,12 @@ export default function DashboardPage() {
     if (title === 'CET Registration') setCourseOpen(true)
     else if (title === 'Re-registration') window.location.href = '/dashboard/linux-cs-registration?mode=edit'
     else if (title === 'CAP Registration') window.location.href = '/student/cap-registration'
-    else if (title === 'Option Form') window.location.href = '/student/option-form'
     else if (title === 'Hall Ticket or Admit Card') window.location.href = '/student/hall-ticket'
     else if (title === 'Score Card') window.location.href = '/student/score-card'
     else setActiveCard(title)
   }
 
-  const dashboardCards = hasRegistration
+  const dashboardCards: DashboardCard[] = hasRegistration
     ? [['Re-registration', 'View / Update Form', FileText], ...cards.filter(([title]) => title !== 'CET Registration')]
     : cards
 
