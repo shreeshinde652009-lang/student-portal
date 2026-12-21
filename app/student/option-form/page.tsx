@@ -1,10 +1,13 @@
 import { redirect } from 'next/navigation'
 import CapOptionForm from '@/components/cap-option-form'
 import { createClient } from '@/lib/supabase/server'
-import type {
-  DirectoryCollege,
-  OptionWindowState,
-  SavedPreference,
+import {
+  isMissingOptionFormColumnsError,
+  normalizeOptionFormStatus,
+  type DirectoryCollege,
+  type OptionFormStatus,
+  type OptionWindowState,
+  type SavedPreference,
 } from '@/lib/cap-options'
 
 type JsonRecord = Record<string, unknown>
@@ -17,12 +20,20 @@ type CapSettingRow = {
   option_form_closes_at: string | null
 }
 
-type RegistrationRow = {
+type LegacyRegistrationRow = {
   id: string
   status: string
   submitted_at: string | null
   cap_setting_id: string
 }
+
+type RegistrationRow = LegacyRegistrationRow & {
+  option_form_status: OptionFormStatus
+  option_form_submitted_at: string | null
+}
+
+const registrationColumns = 'id, status, submitted_at, cap_setting_id, option_form_status, option_form_submitted_at'
+const legacyRegistrationColumns = 'id, status, submitted_at, cap_setting_id'
 
 function isModuleEnabled(value: unknown) {
   if (value === true || value === 'true') return true
@@ -92,13 +103,30 @@ export default async function OptionFormPage() {
 
   let registration: RegistrationRow | null = null
   if (application) {
-    const { data, error } = await supabase
+    const extendedResult = await supabase
       .from('cap_registrations')
-      .select('id, status, submitted_at, cap_setting_id')
+      .select(registrationColumns)
       .eq('application_id', application.id)
       .maybeSingle()
-    if (error) dataError = true
-    registration = (data as RegistrationRow | null) ?? null
+
+    if (extendedResult.error && isMissingOptionFormColumnsError(extendedResult.error)) {
+      const legacyResult = await supabase
+        .from('cap_registrations')
+        .select(legacyRegistrationColumns)
+        .eq('application_id', application.id)
+        .maybeSingle()
+      if (legacyResult.error) dataError = true
+      const legacy = (legacyResult.data as LegacyRegistrationRow | null) ?? null
+      registration = legacy
+        ? { ...legacy, option_form_status: 'draft', option_form_submitted_at: null }
+        : null
+    } else {
+      if (extendedResult.error) dataError = true
+      const row = (extendedResult.data as RegistrationRow | null) ?? null
+      registration = row
+        ? { ...row, option_form_status: normalizeOptionFormStatus(row.option_form_status) }
+        : null
+    }
   }
 
   let capSetting: CapSettingRow | null = activeSetting
@@ -127,7 +155,8 @@ export default async function OptionFormPage() {
   else if (closesAt !== null && now > closesAt) windowState = 'closed'
   else windowState = 'open'
 
-  const canEdit = windowState === 'open' && registration?.status === 'submitted'
+  const optionFormSubmitted = registration?.option_form_status === 'submitted'
+  const canEdit = windowState === 'open' && registration?.status === 'submitted' && !optionFormSubmitted
 
   let initialPreferences: SavedPreference[] = []
   let lastSavedAt: string | null = null
@@ -273,7 +302,12 @@ export default async function OptionFormPage() {
         examYear: numberValue(application?.exam_year),
       }}
       hasApplication={Boolean(application)}
-      registration={registration ? { status: registration.status, submittedAt: registration.submitted_at } : null}
+      registration={registration ? {
+        status: registration.status,
+        submittedAt: registration.submitted_at,
+        optionFormStatus: registration.option_form_status,
+        optionFormSubmittedAt: registration.option_form_submitted_at,
+      } : null}
       moduleEnabled={moduleEnabled}
       windowState={windowState}
       capSetting={capSetting ? {

@@ -1,6 +1,11 @@
 import { redirect } from 'next/navigation'
 import CapRegistrationForm from '@/components/cap-registration-form'
 import { createClient } from '@/lib/supabase/server'
+import {
+  isMissingOptionFormColumnsError,
+  normalizeOptionFormStatus,
+  type OptionFormStatus,
+} from '@/lib/cap-options'
 
 type JsonRecord = Record<string, unknown>
 
@@ -22,7 +27,21 @@ function isModuleEnabled(value: unknown) {
   return false
 }
 
+type LegacyRegistrationRow = {
+  id: string
+  status: string
+  submitted_at: string | null
+  cap_setting_id: string
+}
+
+type RegistrationRow = LegacyRegistrationRow & {
+  option_form_status: OptionFormStatus
+  option_form_submitted_at: string | null
+}
+
 const capSettingColumns = 'id, name, is_active, registration_opens_at, registration_closes_at, option_form_opens_at, option_form_closes_at'
+const registrationColumns = 'id, status, submitted_at, cap_setting_id, option_form_status, option_form_submitted_at'
+const legacyRegistrationColumns = 'id, status, submitted_at, cap_setting_id'
 
 export default async function CapRegistrationPage() {
   const supabase = await createClient()
@@ -58,7 +77,7 @@ export default async function CapRegistrationPage() {
 
   const application = applicationResult.data
   let capSetting = (settingsResult.data as CapSetting | null) ?? null
-  let registration = null
+  let registration: RegistrationRow | null = null
   let hasSavedPreferences = false
   let documents: Array<{
     id: string
@@ -75,7 +94,7 @@ export default async function CapRegistrationPage() {
     const [registrationResult, documentsResult] = await Promise.all([
       supabase
         .from('cap_registrations')
-        .select('id, status, submitted_at, cap_setting_id')
+        .select(registrationColumns)
         .eq('application_id', application.id)
         .maybeSingle(),
       supabase
@@ -86,8 +105,24 @@ export default async function CapRegistrationPage() {
         .order('created_at', { ascending: false }),
     ])
 
-    registration = registrationResult.data
-    registrationError = Boolean(registrationResult.error)
+    if (registrationResult.error && isMissingOptionFormColumnsError(registrationResult.error)) {
+      const legacyResult = await supabase
+        .from('cap_registrations')
+        .select(legacyRegistrationColumns)
+        .eq('application_id', application.id)
+        .maybeSingle()
+      registrationError = Boolean(legacyResult.error)
+      const legacy = (legacyResult.data as LegacyRegistrationRow | null) ?? null
+      registration = legacy
+        ? { ...legacy, option_form_status: 'draft', option_form_submitted_at: null }
+        : null
+    } else {
+      registrationError = Boolean(registrationResult.error)
+      const row = (registrationResult.data as RegistrationRow | null) ?? null
+      registration = row
+        ? { ...row, option_form_status: normalizeOptionFormStatus(row.option_form_status) }
+        : null
+    }
     documentsError = Boolean(documentsResult.error)
     documents = await Promise.all((documentsResult.data ?? []).map(async (document) => {
       if (!document.storage_path) {
@@ -153,6 +188,8 @@ export default async function CapRegistrationPage() {
         status: registration.status as 'draft' | 'submitted' | 'locked' | null,
         submitted_at: registration.submitted_at,
         cap_setting_id: registration.cap_setting_id,
+        optionFormStatus: registration.option_form_status,
+        optionFormSubmittedAt: registration.option_form_submitted_at,
       } : null}
       hasSavedPreferences={hasSavedPreferences}
       documents={documents}

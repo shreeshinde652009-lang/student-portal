@@ -41,7 +41,12 @@ type CapOptionFormProps = {
     examYear: number | null
   }
   hasApplication: boolean
-  registration: { status: string; submittedAt: string | null } | null
+  registration: {
+    status: string
+    submittedAt: string | null
+    optionFormStatus: 'draft' | 'submitted'
+    optionFormSubmittedAt: string | null
+  } | null
   moduleEnabled: boolean
   windowState: OptionWindowState
   capSetting: {
@@ -56,7 +61,7 @@ type CapOptionFormProps = {
   dataError: boolean
 }
 
-type NoticeTone = 'info' | 'waiting' | 'locked' | 'required'
+type NoticeTone = 'info' | 'waiting' | 'locked' | 'required' | 'submitted'
 
 type Notice = {
   title: string
@@ -90,7 +95,9 @@ export default function CapOptionForm({
   const [preferences, setPreferences] = useState<SavedPreference[]>(initialPreferences)
   const [savedIds, setSavedIds] = useState<string[]>(() => initialPreferences.map((preference) => preference.courseId))
   const [savedAt, setSavedAt] = useState<string | null>(lastSavedAt)
-  const [submittedAt, setSubmittedAt] = useState<string | null>(null)
+  const [submittedAt, setSubmittedAt] = useState<string | null>(
+    registration?.optionFormStatus === 'submitted' ? registration.optionFormSubmittedAt : null,
+  )
   const [query, setQuery] = useState('')
   const [busy, setBusy] = useState<BusyMode>(null)
   const [feedback, setFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
@@ -212,11 +219,12 @@ export default function CapOptionForm({
       setSavedAt(result.savedAt)
 
       if (mode === 'final') {
-        setSubmittedAt(result.savedAt)
+        const submittedTimestamp = result.submittedAt ?? result.savedAt
+        setSubmittedAt(submittedTimestamp)
         setConfirmOpen(false)
         setFeedback({
           kind: 'success',
-          text: `Final submission successful. Your ${courseIds.length === 1 ? 'preference was' : `${courseIds.length} preferences were`} submitted on ${formatOptionDateTime(result.savedAt)}.`,
+          text: `Final submission successful. Your ${courseIds.length === 1 ? 'preference was' : `${courseIds.length} preferences were`} submitted on ${formatOptionDateTime(submittedTimestamp)} and ${courseIds.length === 1 ? 'is' : 'are'} now locked.`,
         })
       } else {
         setFeedback({
@@ -248,16 +256,17 @@ export default function CapOptionForm({
   const registrationSubmittedLabel = registration?.submittedAt
     ? formatOptionDateTime(registration.submittedAt)
     : 'Not submitted'
+  const submittedLabel = submittedAt ? formatOptionDateTime(submittedAt) : 'Not submitted'
 
   let statusLabel = 'Not started'
   let StatusIcon = Clock3
 
-  if (!moduleEnabled || windowState === 'disabled') {
+  if (submissionLocked) {
+    statusLabel = 'Final submitted'
+    StatusIcon = BadgeCheck
+  } else if (!moduleEnabled || windowState === 'disabled') {
     statusLabel = 'CAP disabled'
     StatusIcon = LockKeyhole
-  } else if (submissionLocked) {
-    statusLabel = 'Submitted'
-    StatusIcon = BadgeCheck
   } else if (!hasApplication) {
     statusLabel = 'Application required'
     StatusIcon = FileCheck2
@@ -285,7 +294,13 @@ export default function CapOptionForm({
   }
 
   let notice: Notice | null = null
-  if (!moduleEnabled || windowState === 'disabled') {
+  if (submissionLocked) {
+    notice = {
+      tone: 'submitted',
+      title: 'Option Form submitted',
+      description: `Your final preferences were submitted on ${submittedLabel} and are now locked. They cannot be changed.`,
+    }
+  } else if (!moduleEnabled || windowState === 'disabled') {
     notice = {
       tone: 'locked',
       title: 'CAP is currently disabled',
@@ -341,7 +356,9 @@ export default function CapOptionForm({
     }
   }
 
-  const NoticeIcon = notice?.tone === 'waiting'
+  const NoticeIcon = notice?.tone === 'submitted'
+    ? BadgeCheck
+    : notice?.tone === 'waiting'
     ? CalendarDays
     : notice?.tone === 'locked'
       ? LockKeyhole
@@ -472,7 +489,7 @@ export default function CapOptionForm({
                   busy={busy !== null}
                   limitReached={limitReached}
                   maxPreferences={maxPreferences}
-                  readOnlyNote={submissionLocked ? 'Your final preferences have been submitted. Course selection is locked for this session.' : null}
+                  readOnlyNote={submissionLocked ? 'Your final preferences have been submitted and are permanently locked. Course selection is read-only.' : null}
                   onAdd={addPreference}
                 />
               </div>
@@ -540,7 +557,6 @@ export default function CapOptionForm({
       <SubmitConfirmDialog
         open={confirmOpen}
         preferences={preferences}
-        closesLabel={closesLabel}
         busy={busy === 'final'}
         onDismiss={() => setConfirmOpen(false)}
         onConfirm={() => persistPreferences('final')}

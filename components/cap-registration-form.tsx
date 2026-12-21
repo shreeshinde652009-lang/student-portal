@@ -50,6 +50,8 @@ type Props = {
     status: RegistrationStatus
     submitted_at: string | null
     cap_setting_id: string
+    optionFormStatus: 'draft' | 'submitted'
+    optionFormSubmittedAt: string | null
   }
   hasSavedPreferences: boolean
   documents: CapDocument[]
@@ -120,14 +122,20 @@ export default function CapRegistrationForm({
   const optionBeforeOpen = optionOpensAt !== null && now < optionOpensAt
   const optionAfterClose = optionClosesAt !== null && now > optionClosesAt
   const optionWindowOpen = Boolean(moduleEnabled && capSetting?.is_active && !optionBeforeOpen && !optionAfterClose)
+  const optionFormSubmitted = registration?.optionFormStatus === 'submitted'
+  const optionFormSubmittedAt = registration?.optionFormSubmittedAt ?? null
   const canOpenOptionForm = Boolean(application && status === 'submitted' && optionWindowOpen)
 
   let optionStatusLabel = 'Option Form Not Started'
-  let optionStatusTone: 'open' | 'closed' | 'waiting' = 'waiting'
+  let optionStatusTone: 'open' | 'closed' | 'waiting' | 'submitted' = 'waiting'
   let optionStatusDescription = 'Complete your CET application and submit your CAP Registration to unlock the Option Form.'
 
   if (application && registrationSubmitted) {
-    if (status !== 'submitted') {
+    if (optionFormSubmitted) {
+      optionStatusLabel = 'Option Form Submitted'
+      optionStatusTone = 'submitted'
+      optionStatusDescription = `Your final preferences were submitted on ${formatOptionDateTime(optionFormSubmittedAt)} and are now locked. They cannot be changed.`
+    } else if (status !== 'submitted') {
       optionStatusLabel = 'Option Form Closed'
       optionStatusTone = 'closed'
       optionStatusDescription = 'Your CAP Registration is locked, so Option Form preferences can no longer be changed.'
@@ -463,11 +471,11 @@ export default function CapRegistrationForm({
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <span className={`inline-flex items-center gap-2 border px-3 py-2 text-sm font-semibold ${optionStatusTone === 'open' ? 'border-primary/25 bg-primary/5 text-primary' : 'border-border bg-secondary text-foreground'}`} aria-live="polite">
-                  {optionStatusTone === 'open' ? <BadgeCheck aria-hidden="true" size={18} /> : optionStatusTone === 'closed' ? <LockKeyhole aria-hidden="true" size={18} /> : <Clock3 aria-hidden="true" size={18} />}
+                <span className={`inline-flex items-center gap-2 border px-3 py-2 text-sm font-semibold ${optionStatusTone === 'open' || optionStatusTone === 'submitted' ? 'border-primary/25 bg-primary/5 text-primary' : 'border-border bg-secondary text-foreground'}`} aria-live="polite">
+                  {optionStatusTone === 'submitted' ? <BadgeCheck aria-hidden="true" size={18} /> : optionStatusTone === 'open' ? <BadgeCheck aria-hidden="true" size={18} /> : optionStatusTone === 'closed' ? <LockKeyhole aria-hidden="true" size={18} /> : <Clock3 aria-hidden="true" size={18} />}
                   <span>{optionStatusLabel}</span>
                 </span>
-                {hasSavedPreferences && (
+                {hasSavedPreferences && !optionFormSubmitted && (
                   <span className="inline-flex items-center gap-2 border border-border bg-background px-3 py-2 text-sm font-semibold text-primary">
                     <Check aria-hidden="true" size={16} /> Preferences Saved
                   </span>
@@ -485,7 +493,11 @@ export default function CapRegistrationForm({
             )}
 
             <div className="mt-5 flex flex-wrap items-center gap-3">
-              {canOpenOptionForm ? (
+              {optionFormSubmitted ? (
+                <Link href="/student/option-form" className={buttonVariants({ variant: 'outline', className: 'h-10 px-4' })}>
+                  View Submitted Option Form
+                </Link>
+              ) : canOpenOptionForm ? (
                 <Link href="/student/option-form" className={buttonVariants({ className: 'h-10 px-4' })}>
                   Open Option Form
                 </Link>
@@ -494,7 +506,7 @@ export default function CapRegistrationForm({
                   Open Option Form
                 </Button>
               )}
-              {!canOpenOptionForm && (
+              {!canOpenOptionForm && !optionFormSubmitted && (
                 <p className="text-xs leading-relaxed text-muted-foreground">The Option Form becomes available only after your CAP Registration is submitted, the Option Form is enabled, and its date window is open.</p>
               )}
             </div>

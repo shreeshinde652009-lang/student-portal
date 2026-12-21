@@ -8,7 +8,6 @@ import type { SavedPreference } from '@/lib/cap-options'
 type SubmitConfirmDialogProps = {
   open: boolean
   preferences: SavedPreference[]
-  closesLabel: string
   busy: boolean
   onDismiss: () => void
   onConfirm: () => void
@@ -17,7 +16,6 @@ type SubmitConfirmDialogProps = {
 export default function SubmitConfirmDialog({
   open,
   preferences,
-  closesLabel,
   busy,
   onDismiss,
   onConfirm,
@@ -53,7 +51,7 @@ export default function SubmitConfirmDialog({
           <p className="text-xs font-bold uppercase tracking-[0.17em] text-accent-foreground">CAP Option Form</p>
           <h2 id="confirm-submit-title" className="mt-2 text-2xl font-bold text-balance text-primary">Confirm final submission</h2>
           <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-            Review your preferences in priority order. Once submitted, they will be recorded against your CAP registration.
+            Review your preferences in priority order. Once submitted, they will be recorded against your CAP registration and the Option Form will be locked.
           </p>
 
           <ol className="mt-4 max-h-64 overflow-y-auto border border-border bg-background" aria-label="Preferences to be submitted">
@@ -73,7 +71,7 @@ export default function SubmitConfirmDialog({
           </ol>
 
           <p className="mt-4 border-l-2 border-accent bg-secondary/70 px-3 py-2 text-sm leading-relaxed text-foreground">
-            You can still revise these preferences until the Option Form closes on {closesLabel}. After the deadline, preferences cannot be changed.
+            Final submission is permanent. After you confirm, these preferences cannot be changed, even if the Option Form deadline has not passed yet.
           </p>
 
           <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
