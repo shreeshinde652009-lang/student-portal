@@ -14,6 +14,18 @@
 --     (CapManagementPanel using admin_save_cap_cycle) are reverted, and only
 --     against a reviewed baseline.
 --
+-- ROLLBACK ORDER (REQUIRED: R3 → R2 → R1 — DO NOT REORDER)
+--   Revert the application to the pre-Phase-1 deployment BEFORE executing any
+--   rollback file. Then run the rollbacks in this order:
+--     R3: supabase/rollbacks/202612220003_module_settings_admin_rpc.rollback.sql
+--     R2: this file
+--     R1: supabase/rollbacks/202612220001_cap_phase1_settings.rollback.sql
+--   The executable order guard in SECTION 2 aborts this file if migration
+--   202612220003 is still applied (R3 must run first). R1 in turn aborts
+--   until this file has completed.
+--   See supabase/release-notes/phase-1-operational-sequence.md for the exact
+--   staging and production sequence.
+--
 -- WHAT THIS ROLLBACK DOES
 --   1. Removes the cap_audit_log append-only triggers and the
 --      prevent_cap_audit_log_mutation() function.
@@ -102,6 +114,17 @@ BEGIN
   RAISE EXCEPTION 'MANUAL-ONLY ROLLBACK: review this file, confirm the captured baseline, and remove the safety guard before running.';
 END;
 $guard$;
+
+-- Order guard: migration 202612220003 adds admin_set_module_setting() on top
+-- of this remediation. Abort until R3 has dropped that function so the
+-- rollbacks always execute in the required order R3 → R2 → R1.
+DO $rollback_order_guard$
+BEGIN
+  IF to_regprocedure('public.admin_set_module_setting(text, jsonb)') IS NOT NULL THEN
+    RAISE EXCEPTION 'ABORT: migration 202612220003_module_settings_admin_rpc is still applied. Execute supabase/rollbacks/202612220003_module_settings_admin_rpc.rollback.sql first (required order: R3 → R2 → R1).';
+  END IF;
+END;
+$rollback_order_guard$;
 
 -- 2.1 Stop blocking audit mutation before restoring the Phase 1 functions.
 DROP TRIGGER IF EXISTS prevent_cap_audit_log_mutation_truncate_trigger ON public.cap_audit_log;

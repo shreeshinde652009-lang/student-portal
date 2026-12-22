@@ -13,11 +13,17 @@
 --   * Review every statement against the baseline captured BEFORE the forward
 --     migration was applied.
 --
--- ROLLBACK ORDER
---   If the remediation migration 202612220002_cap_phase1_security_remediation
---   was applied after Phase 1, roll that back first using
---   supabase/rollbacks/202612220002_cap_phase1_security_remediation.rollback.sql,
---   then run this file.
+-- ROLLBACK ORDER (REQUIRED: R3 → R2 → R1 — DO NOT REORDER)
+--   Revert the application to the pre-Phase-1 deployment BEFORE executing any
+--   rollback file. Then run the rollbacks in this order:
+--     R3: supabase/rollbacks/202612220003_module_settings_admin_rpc.rollback.sql
+--     R2: supabase/rollbacks/202612220002_cap_phase1_security_remediation.rollback.sql
+--     R1: this file.
+--   The executable order guard in SECTION 2 aborts this rollback if the
+--   objects created by migration 202612220002 or 202612220003 are still
+--   present, so R2 (and R3) must be rolled back before R1 can run.
+--   See supabase/release-notes/phase-1-operational-sequence.md for the exact
+--   staging and production sequence.
 --
 -- WHAT THIS ROLLBACK DOES
 --   1. Stops auditing module_settings changes.
@@ -170,6 +176,32 @@ BEGIN
   RAISE EXCEPTION 'MANUAL-ONLY ROLLBACK: review this file, confirm the captured baseline, and remove the safety guard before running.';
 END;
 $guard$;
+
+-- Order guard (MED-2): abort before touching anything while migration
+-- 202612220002 (or 202612220003) is still applied. Detection uses objects
+-- that the R2 rollback actually removes; it deliberately does not test the
+-- cap_audit_log.actor_email / actor_role columns because R2 retains them.
+DO $rollback_order_guard$
+BEGIN
+  IF to_regprocedure('public.admin_set_module_setting(text, jsonb)') IS NOT NULL THEN
+    RAISE EXCEPTION 'ABORT: migration 202612220003_module_settings_admin_rpc is still applied. Execute supabase/rollbacks/202612220003_module_settings_admin_rpc.rollback.sql first (required order: R3 → R2 → R1).';
+  END IF;
+  IF to_regprocedure('public.admin_save_cap_cycle(uuid, text, timestamptz, timestamptz, timestamptz, timestamptz, timestamptz)') IS NOT NULL
+     OR to_regprocedure('public.prevent_cap_audit_log_mutation()') IS NOT NULL
+     OR EXISTS (
+       SELECT 1
+       FROM pg_trigger t
+       JOIN pg_class c ON c.oid = t.tgrelid
+       JOIN pg_namespace n ON n.oid = c.relnamespace
+       WHERE n.nspname = 'public'
+         AND c.relname = 'cap_audit_log'
+         AND NOT t.tgisinternal
+         AND t.tgname IN ('prevent_cap_audit_log_mutation_row_trigger', 'prevent_cap_audit_log_mutation_truncate_trigger')
+     ) THEN
+    RAISE EXCEPTION 'ABORT: remediation migration 202612220002_cap_phase1_security_remediation is still applied. Execute supabase/rollbacks/202612220002_cap_phase1_security_remediation.rollback.sql first (required order: R3 → R2 → R1).';
+  END IF;
+END;
+$rollback_order_guard$;
 
 -- 2.0 Baseline + archive storage (M-1, M-2).
 --     After removing the safety guard above, the operator MUST populate

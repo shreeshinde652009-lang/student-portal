@@ -1,0 +1,135 @@
+-- ============================================================================
+-- MANUAL-ONLY ROLLBACK PLAN
+-- Migration: 202612220003_module_settings_admin_rpc.sql
+-- File:      supabase/rollbacks/202612220003_module_settings_admin_rpc.rollback.sql
+-- ============================================================================
+--
+-- STATUS: MANUAL-ONLY. This file is NOT a migration.
+--
+--   * Do NOT move this file into supabase/migrations/. The Supabase CLI applies
+--     every file in that directory automatically.
+--   * Do NOT run this file automatically, from CI, or as part of a deploy.
+--   * Do NOT run it on production without explicit DBA/owner approval.
+--   * Run it only after the matching application change (AdminPortal /
+--     SystemSettingsPanel calling admin_set_module_setting) has been reverted.
+--     While the new app is live, this RPC is the only working write path for
+--     the System Settings switches and announcement_text.
+--
+-- ROLLBACK ORDER (REQUIRED: R3 → R2 → R1 — DO NOT REORDER)
+--   Revert the application to the pre-Phase-1 deployment BEFORE executing any
+--   rollback file. Then run the rollbacks in this order:
+--     R3: this file
+--     R2: supabase/rollbacks/202612220002_cap_phase1_security_remediation.rollback.sql
+--     R1: supabase/rollbacks/202612220001_cap_phase1_settings.rollback.sql
+--   See supabase/release-notes/phase-1-operational-sequence.md for the exact
+--   staging and production sequence.
+--
+-- WHAT THIS ROLLBACK DOES
+--   1. Drops the admin_set_module_setting() RPC created by migration
+--      202612220003.
+--
+-- WHAT THIS ROLLBACK DOES NOT DO (INTENTIONAL)
+--   * It does NOT change any module_settings / cap_settings / cap_audit_log
+--     row, value, or timestamp.
+--   * It does NOT restore direct module_settings write grants. Those were
+--     revoked by migration 202612220002 and are restored only by the R2
+--     rollback (202612220002_cap_phase1_security_remediation.rollback.sql).
+--   * It does NOT touch the CAP-specific RPCs, CAP switches, student RPCs,
+--     the permanent Option Form lock, or any unrelated table, policy or row.
+--   * It does NOT enable CAP registration or the Option Form.
+--
+-- ============================================================================
+-- SECTION 0 — PRE-ROLLBACK BASELINE CAPTURE (READ-ONLY)
+-- ============================================================================
+-- Save the output with the change record before editing/removing the guard.
+-- The complete read-only baseline script is
+-- supabase/verification/phase1_read_only_verification.sql.
+--
+-- 0.1 Applied migrations
+-- SELECT version, name
+-- FROM supabase_migrations.schema_migrations
+-- WHERE version IN ('202612220001', '202612220002', '202612220003')
+-- ORDER BY version;
+--
+-- 0.2 RPC definition, SECURITY DEFINER flag, search_path and EXECUTE ACLs
+-- SELECT p.oid::regprocedure AS signature, p.prosecdef, p.proconfig,
+--        pg_get_functiondef(p.oid) AS definition
+-- FROM pg_proc p
+-- JOIN pg_namespace n ON n.oid = p.pronamespace
+-- WHERE n.nspname = 'public' AND p.proname = 'admin_set_module_setting'
+-- ORDER BY signature;
+--
+-- SELECT p.oid::regprocedure AS signature,
+--        a.grantee::regrole AS grantee,
+--        a.privilege_type
+-- FROM pg_proc p
+-- JOIN pg_namespace n ON n.oid = p.pronamespace
+-- CROSS JOIN LATERAL aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) AS a
+-- WHERE n.nspname = 'public' AND p.proname = 'admin_set_module_setting'
+-- ORDER BY signature, grantee, privilege_type;
+--
+-- 0.3 Current module_settings values (read-only snapshot; rollback never edits them)
+-- SELECT key, value, updated_at, updated_by
+-- FROM public.module_settings
+-- ORDER BY key;
+--
+-- 0.4 Current table/column privileges (R3 must leave these unchanged)
+-- SELECT grantee, table_name, column_name, privilege_type
+-- FROM information_schema.column_privileges
+-- WHERE table_schema = 'public' AND table_name = 'module_settings'
+-- ORDER BY column_name, grantee, privilege_type;
+--
+-- ============================================================================
+-- SECTION 1 — SAFETY GUARD
+-- ============================================================================
+-- The guard aborts the transaction before any rollback statement runs.
+-- After reviewing this file and confirming the baseline, remove the guard block
+-- (or replace it with a comment) and run the file in a single transaction with
+-- stop-on-error enabled.
+-- ============================================================================
+-- SECTION 2 — ROLLBACK STATEMENTS
+-- ============================================================================
+
+BEGIN;
+
+DO $guard$
+BEGIN
+  RAISE EXCEPTION 'MANUAL-ONLY ROLLBACK: review this file, confirm the captured baseline, and remove the safety guard before running.';
+END;
+$guard$;
+
+-- 2.1 Drop the BLK-1 non-CAP module settings RPC.
+DROP FUNCTION IF EXISTS public.admin_set_module_setting(text, jsonb);
+
+COMMIT;
+
+-- ============================================================================
+-- SECTION 3 — POST-ROLLBACK VERIFICATION (READ-ONLY)
+-- ============================================================================
+-- 3.1 admin_set_module_setting is gone
+-- SELECT p.oid::regprocedure AS signature
+-- FROM pg_proc p
+-- JOIN pg_namespace n ON n.oid = p.pronamespace
+-- WHERE n.nspname = 'public' AND p.proname = 'admin_set_module_setting'
+-- ORDER BY signature;
+--
+-- 3.2 module_settings privileges are unchanged from the 202612220002 state
+--     (direct client writes still revoked until R2 is executed)
+-- SELECT grantee, table_name, column_name, privilege_type
+-- FROM information_schema.column_privileges
+-- WHERE table_schema = 'public' AND table_name = 'module_settings'
+-- ORDER BY column_name, grantee, privilege_type;
+--
+-- ============================================================================
+-- SECTION 4 — OPERATOR NOTES
+-- ============================================================================
+--   * Revert the application code that calls admin_set_module_setting BEFORE
+--     running this rollback, otherwise System Settings saves fail.
+--   * Run the whole file in one transaction with stop-on-error enabled.
+--   * After R3 completes, continue with R2 and then R1 if the full Phase 1
+--     rollback is required. Never run R1 while R2 is still applied; the R1
+--     order guard aborts in that case.
+--   * This rollback never changes module setting values and never enables CAP
+--     registration or the Option Form.
+--   * Do not run this rollback on production without explicit approval.
+-- ============================================================================

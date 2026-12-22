@@ -1,5 +1,10 @@
 BEGIN;
 
+-- Cap DDL lock wait so a busy production table fails cleanly instead of queuing
+-- behind a long transaction (MED-1, consistent with migration
+-- 202612220002_cap_phase1_security_remediation).
+SET LOCAL lock_timeout = '5s';
+
 -- ============================================================================
 -- CAP Phase 1 — settings, independent module switches, emergency close,
 -- final submission deadline, audit coverage, and the cap_settings.updated_at

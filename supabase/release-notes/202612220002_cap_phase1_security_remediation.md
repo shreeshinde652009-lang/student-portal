@@ -54,20 +54,48 @@ The append-only trigger is defense in depth, **not** tamper-proof WORM:
 - If regulatory-grade immutability is required, ship audit rows to an external
   append-only/WORM store and restrict database owner access.
 
+## Non-CAP module settings write path (migration 003)
+
+This migration revokes direct writes on `module_settings`, which is why the
+System Settings controls in `AdminPortal.tsx` move to the admin-verified
+`admin_set_module_setting(text, jsonb)` RPC added by
+`202612220003_module_settings_admin_rpc.sql` (BLK-1). Apply 001 → 002 → 003
+before deploying the application.
+
+## Safe operational sequence (MED-3)
+
+See `supabase/release-notes/phase-1-operational-sequence.md` for the complete
+staging and production runbook. Requirements in brief:
+
+- **Forward:** apply migrations `001` then `002` then `003` **before** deploying
+  the app.
+- **Rollback:** revert the application to the pre-Phase-1 deployment **before**
+  executing any rollback SQL, then run **R3 → R2 → R1** — execute rollback R2
+  before R1. The R2 rollback aborts while 003's `admin_set_module_setting()`
+  still exists; the R1 rollback aborts while 002's `admin_save_cap_cycle()` /
+  `prevent_cap_audit_log_mutation()` or 003's RPC still exist.
+- Staging and production prerequisites (baseline capture, approval, backup,
+  maintenance window, revert-ready deployment) are listed in that document.
+
 ## Rollback
 
 Use the manual-only file
-`supabase/rollbacks/202612220002_cap_phase1_security_remediation.rollback.sql`.
-It removes the remediation triggers/RPC and restores the Phase 1 functions and
-direct column grants (which intentionally re-opens H-1/H-2). It keeps the
+`supabase/rollbacks/202612220002_cap_phase1_security_remediation.rollback.sql`
+**after** R3 (`202612220003_module_settings_admin_rpc.rollback.sql`) and
+**before** R1 (`202612220001_cap_phase1_settings.rollback.sql`). It removes the
+remediation triggers/RPC and restores the Phase 1 functions and direct column
+grants (which intentionally re-opens H-1/H-2). It keeps the
 `actor_email`/`actor_role` columns, audit rows, and the dropped actor FK as an
 intentional data/integrity retention choice. Revert the
 `CapManagementPanel` `admin_save_cap_cycle` usage in the same change window.
 
 ## Pre-apply read-only verification (not executed by this change)
 
-No SQL was executed and Live Supabase was not contacted. Before applying,
-verify the live baseline read-only with the operator's approved tooling:
+No SQL was executed and Live Supabase was not contacted. The reusable
+SELECT-only baseline/post-apply script is
+`supabase/verification/phase1_read_only_verification.sql` (it must not be
+executed by tests, CI, or deploys). Before applying, verify the live baseline
+read-only with the operator's approved tooling:
 
 ```sql
 -- Confirm exact live policies on the two write targets.

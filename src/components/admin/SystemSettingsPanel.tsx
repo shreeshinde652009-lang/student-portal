@@ -1,0 +1,94 @@
+'use client';
+
+import { useState, type Dispatch, type SetStateAction } from 'react';
+import { createClient } from '@/lib/supabase';
+
+export type ModuleSettings = Record<string, boolean | string>;
+
+const MODULE_SWITCHES: ReadonlyArray<readonly [key: string, label: string]> = [
+  ['hall_ticket_enabled', 'Hall Ticket module'],
+  ['score_card_enabled', 'Score Card module'],
+  ['score_card_published', 'Publish Score Card'],
+  ['exam_enabled', 'Examination module'],
+  ['documents_enabled', 'Document uploads'],
+  ['notices_enabled', 'Notices'],
+  ['results_enabled', 'Results'],
+];
+
+const ANNOUNCEMENT_MAX_LENGTH = 2000;
+
+type SystemSettingsPanelProps = {
+  settings: ModuleSettings;
+  onSettingsChange: Dispatch<SetStateAction<ModuleSettings>>;
+};
+
+export function SystemSettingsPanel({ settings, onSettingsChange }: SystemSettingsPanelProps) {
+  const [errorMessage, setErrorMessage] = useState('');
+  const [statusMessage, setStatusMessage] = useState('');
+  const [savedAnnouncement, setSavedAnnouncement] = useState(() => String(settings.announcement_text || ''));
+
+  const saveSetting = async (key: string, value: boolean | string, label: string): Promise<boolean> => {
+    setErrorMessage('');
+    setStatusMessage('');
+    const { data, error } = await createClient().rpc('admin_set_module_setting', {
+      p_key: key,
+      p_value: value,
+    });
+    if (error) {
+      setErrorMessage(`Unable to update ${label}: ${error.message}`);
+      return false;
+    }
+    if (typeof data !== 'boolean' && typeof data !== 'string') {
+      setErrorMessage(`Unable to verify ${label}: the server returned an unexpected value.`);
+      return false;
+    }
+    onSettingsChange((current) => ({ ...current, [key]: data }));
+    setStatusMessage(`${label} saved.`);
+    return true;
+  };
+
+  const handleAnnouncementBlur = async (value: string) => {
+    if (value === savedAnnouncement) return;
+    const saved = await saveSetting('announcement_text', value, 'Announcement text');
+    if (saved) setSavedAnnouncement(value);
+  };
+
+  return (
+    <div className="max-w-3xl">
+      <p className="text-sm text-slate-500">Live controls stored in Supabase</p>
+      <h2 className="text-3xl font-bold text-[#092f52]">System Settings</h2>
+      {errorMessage && (
+        <p role="alert" className="mt-4 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+          {errorMessage}
+        </p>
+      )}
+      {statusMessage && (
+        <p role="status" className="mt-4 rounded-md border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">
+          {statusMessage}
+        </p>
+      )}
+      <div className="mt-6 grid gap-3">
+        {MODULE_SWITCHES.map(([key, label]) => (
+          <label key={key} className="flex items-center justify-between border border-slate-200 bg-white p-4">
+            <span className="font-semibold">{label}</span>
+            <input
+              type="checkbox"
+              checked={settings[key] === true}
+              onChange={(event) => { void saveSetting(key, event.target.checked, label); }}
+            />
+          </label>
+        ))}
+      </div>
+      <label className="mt-5 block border border-slate-200 bg-white p-4">
+        <span className="font-semibold">Announcement text</span>
+        <textarea
+          className="mt-2 min-h-24 w-full border border-slate-200 p-3 text-sm"
+          maxLength={ANNOUNCEMENT_MAX_LENGTH}
+          value={String(settings.announcement_text || '')}
+          onChange={(event) => onSettingsChange((current) => ({ ...current, announcement_text: event.target.value }))}
+          onBlur={(event) => { void handleAnnouncementBlur(event.target.value); }}
+        />
+      </label>
+    </div>
+  );
+}
