@@ -13,16 +13,25 @@
 --   * Review every statement against the baseline captured BEFORE the forward
 --     migration was applied.
 --
+-- ROLLBACK ORDER
+--   If the remediation migration 202612220002_cap_phase1_security_remediation
+--   was applied after Phase 1, roll that back first using
+--   supabase/rollbacks/202612220002_cap_phase1_security_remediation.rollback.sql,
+--   then run this file.
+--
 -- WHAT THIS ROLLBACK DOES
 --   1. Stops auditing module_settings changes.
 --   2. Removes the three Phase 1 admin RPCs and the updated_at trigger function.
 --   3. Restores the pre-Phase-1 write_cap_audit_log(), submit_cap_registration()
 --      and save_cap_options() bodies (from 202612180001).
 --   4. Restores the module_settings student allowlist policy without
---      cap_option_form_enabled, and removes the default key inserted by the
---      forward migration.
---   5. Drops the Phase 1 cap_settings columns (final_submission_deadline and the
---      emergency closure columns), their constraints, and the column grants.
+--      cap_option_form_enabled. The forward default key is handled from the
+--      captured baseline: archived and deleted only if it was absent from the
+--      baseline; otherwise the baseline value/updated_at is restored (M-1).
+--   5. Archives every cap_settings row carrying Phase 1 deadline/emergency-close
+--      data into public.cap_phase1_rollback_archive and aborts if archiving
+--      cannot be verified, then drops the Phase 1 cap_settings columns (M-2).
+--   6. Restores the pre-Phase-1 module_settings key/value from the baseline.
 --
 -- WHAT THIS ROLLBACK DOES NOT DO
 --   * It does not enable CAP registration or the Option Form.
@@ -32,15 +41,20 @@
 --     changes alongside this SQL when rolling back.
 --
 -- DATA WARNING
---   Dropping the Phase 1 columns discards any stored final_submission_deadline
---   and emergency closure timestamps/reasons. Capture those values from the
---   baseline before rolling back if they must be preserved.
+--   Dropping the Phase 1 columns discards the live columns, so this rollback
+--   first copies every row that has final_submission_deadline or emergency
+--   closure data into public.cap_phase1_rollback_archive (created by this
+--   rollback, revoked from client roles). It aborts if any populated row is not
+--   present in the archive. The archive table remains after rollback.
 --
 -- BASELINE REQUIREMENT
 --   The values below reflect the repository migrations (202612180001,
 --   202612190001) plus the verified live state of module_settings. They are NOT
 --   a substitute for the baseline captured from the live database before the
 --   forward migration ran. If the captured baseline differs, use the baseline.
+--   The rollback also requires the operator to populate the temporary
+--   cap_phase1_baseline table (Section 2.0) from the captured Section 0.4
+--   inventory before it will proceed; it aborts if that baseline is missing.
 --
 -- ============================================================================
 -- SECTION 0 — PRE-FLIGHT BASELINE CAPTURE (READ-ONLY, RUN BEFORE THE FORWARD MIGRATION)
@@ -122,6 +136,22 @@
 --   )
 -- ORDER BY signature, grantee, privilege_type;
 --
+-- 0.8 Phase 1 data inventory (M-2) and exact module_settings baseline row (M-1)
+-- SELECT id, name, final_submission_deadline,
+--        registration_emergency_closed_at, registration_emergency_close_reason,
+--        option_form_emergency_closed_at, option_form_emergency_close_reason
+-- FROM public.cap_settings
+-- WHERE final_submission_deadline IS NOT NULL
+--    OR registration_emergency_closed_at IS NOT NULL
+--    OR registration_emergency_close_reason IS NOT NULL
+--    OR option_form_emergency_closed_at IS NOT NULL
+--    OR option_form_emergency_close_reason IS NOT NULL
+-- ORDER BY id;
+--
+-- SELECT key, value, updated_at, updated_by
+-- FROM public.module_settings
+-- WHERE key = 'cap_option_form_enabled';
+--
 -- ============================================================================
 -- SECTION 1 — SAFETY GUARD
 -- ============================================================================
@@ -140,6 +170,43 @@ BEGIN
   RAISE EXCEPTION 'MANUAL-ONLY ROLLBACK: review this file, confirm the captured baseline, and remove the safety guard before running.';
 END;
 $guard$;
+
+-- 2.0 Baseline + archive storage (M-1, M-2).
+--     After removing the safety guard above, the operator MUST populate
+--     cap_phase1_baseline from the captured Section 0.4 baseline before this
+--     rollback continues. Example statements (uncomment and fill from capture):
+--       INSERT INTO cap_phase1_baseline (key, existed, value, updated_at, updated_by)
+--       VALUES ('cap_option_form_enabled', true, '<captured jsonb value>'::jsonb,
+--               '<captured updated_at>'::timestamptz, '<captured updated_by>'::uuid);
+--     If Section 0.4 showed the key did not exist before the forward migration:
+--       INSERT INTO cap_phase1_baseline (key, existed) VALUES ('cap_option_form_enabled', false);
+CREATE TEMP TABLE cap_phase1_baseline (
+  key text PRIMARY KEY,
+  existed boolean NOT NULL,
+  value jsonb,
+  updated_at timestamptz,
+  updated_by uuid
+) ON COMMIT DROP;
+
+CREATE TABLE IF NOT EXISTS public.cap_phase1_rollback_archive (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  archived_at timestamptz NOT NULL DEFAULT now(),
+  kind text NOT NULL,
+  record_key text,
+  payload jsonb NOT NULL
+);
+REVOKE ALL PRIVILEGES ON TABLE public.cap_phase1_rollback_archive
+  FROM PUBLIC, anon, authenticated;
+
+DO $baseline_guard$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM cap_phase1_baseline WHERE key = 'cap_option_form_enabled'
+  ) THEN
+    RAISE EXCEPTION 'ABORT: populate cap_phase1_baseline from the captured Section 0.4 baseline before running the rollback.';
+  END IF;
+END;
+$baseline_guard$;
 
 -- 2.1 Stop auditing module_settings changes before touching that table.
 DROP TRIGGER IF EXISTS cap_audit_log_trigger ON public.module_settings;
@@ -294,8 +361,10 @@ DROP FUNCTION IF EXISTS public.admin_emergency_close_cap_module(uuid, text, text
 DROP FUNCTION IF EXISTS public.admin_lift_cap_emergency_close(uuid, text);
 
 -- 2.6 Restore the module_settings student allowlist policy (202612190001) and
---     remove the default key inserted by the forward migration. The audit
---     trigger was already detached in 2.1, so this delete is not audited.
+--     handle cap_option_form_enabled from the captured baseline (M-1). The
+--     audit trigger was already detached in 2.1, so these writes are not
+--     audited. The current row is archived before any delete/restore so live
+--     configuration is never silently lost.
 DROP POLICY IF EXISTS "Authenticated users can read published module flags" ON public.module_settings;
 CREATE POLICY "Authenticated users can read published module flags"
   ON public.module_settings
@@ -313,9 +382,103 @@ CREATE POLICY "Authenticated users can read published module flags"
       'score_card_published'
     )
   );
-DELETE FROM public.module_settings WHERE key = 'cap_option_form_enabled';
 
--- 2.7 Drop the Phase 1 cap_settings columns. Dropping a column removes its
+DO $module_key$
+DECLARE
+  v_baseline cap_phase1_baseline%rowtype;
+  v_current public.module_settings%rowtype;
+BEGIN
+  SELECT * INTO v_baseline
+  FROM cap_phase1_baseline
+  WHERE key = 'cap_option_form_enabled';
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'ABORT: cap_phase1_baseline is missing cap_option_form_enabled.';
+  END IF;
+
+  SELECT * INTO v_current
+  FROM public.module_settings
+  WHERE key = 'cap_option_form_enabled';
+  IF v_current.key IS NOT NULL THEN
+    INSERT INTO public.cap_phase1_rollback_archive (kind, record_key, payload)
+    VALUES (
+      'module_settings',
+      v_current.key,
+      jsonb_build_object(
+        'key', v_current.key,
+        'value', v_current.value,
+        'updated_at', v_current.updated_at,
+        'updated_by', v_current.updated_by
+      )
+    );
+  END IF;
+
+  IF v_baseline.existed IS FALSE THEN
+    -- Key was absent before the forward migration: remove the forward default.
+    DELETE FROM public.module_settings WHERE key = 'cap_option_form_enabled';
+  ELSIF v_baseline.existed IS TRUE THEN
+    -- Key pre-existed: restore the captured baseline value instead of deleting.
+    IF v_baseline.value IS NULL THEN
+      RAISE EXCEPTION 'ABORT: baseline records cap_option_form_enabled as existing but value is missing.';
+    END IF;
+    IF v_current.key IS NULL THEN
+      INSERT INTO public.module_settings (key, value, updated_at, updated_by)
+      VALUES (
+        'cap_option_form_enabled',
+        v_baseline.value,
+        coalesce(v_baseline.updated_at, now()),
+        v_baseline.updated_by
+      );
+    ELSE
+      UPDATE public.module_settings
+      SET value = v_baseline.value,
+          updated_at = coalesce(v_baseline.updated_at, updated_at),
+          updated_by = v_baseline.updated_by
+      WHERE key = 'cap_option_form_enabled';
+    END IF;
+  ELSE
+    RAISE EXCEPTION 'ABORT: cap_phase1_baseline.existed must be true or false.';
+  END IF;
+END;
+$module_key$;
+
+-- 2.7 Archive every cap_settings row that carries Phase 1 data before the
+--     columns are dropped (M-2). If any populated row cannot be verified in
+--     the archive, abort the whole transaction before any DROP COLUMN runs.
+DO $archive_phase1_data$
+DECLARE
+  v_missing integer;
+BEGIN
+  INSERT INTO public.cap_phase1_rollback_archive (kind, record_key, payload)
+  SELECT 'cap_settings', cs.id::text, to_jsonb(cs)
+  FROM public.cap_settings cs
+  WHERE cs.final_submission_deadline IS NOT NULL
+     OR cs.registration_emergency_closed_at IS NOT NULL
+     OR cs.registration_emergency_close_reason IS NOT NULL
+     OR cs.option_form_emergency_closed_at IS NOT NULL
+     OR cs.option_form_emergency_close_reason IS NOT NULL;
+
+  SELECT count(*)::integer INTO v_missing
+  FROM public.cap_settings cs
+  WHERE (cs.final_submission_deadline IS NOT NULL
+     OR cs.registration_emergency_closed_at IS NOT NULL
+     OR cs.registration_emergency_close_reason IS NOT NULL
+     OR cs.option_form_emergency_closed_at IS NOT NULL
+     OR cs.option_form_emergency_close_reason IS NOT NULL)
+    AND NOT EXISTS (
+      SELECT 1
+      FROM public.cap_phase1_rollback_archive a
+      WHERE a.kind = 'cap_settings'
+        AND a.record_key = cs.id::text
+        AND a.payload = to_jsonb(cs)
+    );
+
+  IF v_missing > 0 THEN
+    RAISE EXCEPTION 'ABORT: % CAP cycle row(s) with Phase 1 data could not be safely archived; no columns were dropped.', v_missing;
+  END IF;
+END;
+$archive_phase1_data$;
+
+-- 2.8 Drop the Phase 1 cap_settings columns. Dropping a column removes its
 --     column-level grants and any CHECK constraints that reference it.
 ALTER TABLE public.cap_settings
   DROP COLUMN IF EXISTS registration_emergency_close_reason,
@@ -371,9 +534,16 @@ COMMIT;
 -- ============================================================================
 -- SECTION 4 — OPERATOR NOTES
 -- ============================================================================
---   * Run the whole file in one transaction. If any statement fails, the
---     transaction aborts and nothing is changed.
+--   * Run the whole file in one transaction with stop-on-error enabled (L-5).
+--     If any statement fails, the transaction aborts and nothing is changed.
+--   * L-4: before running the drops in 2.3-2.5, compare the Section 0.6
+--     baseline. If a function or trigger with the same name/signature existed
+--     before Phase 1, restore the captured definition instead of dropping it.
 --   * Test on staging first. Do not run on production without explicit approval.
+--   * Before removing the guard, populate cap_phase1_baseline from the captured
+--     Section 0.4/0.8 baseline; the rollback aborts if it is missing.
+--   * After rollback, public.cap_phase1_rollback_archive retains the archived
+--     cap_settings Phase 1 data and the module_settings snapshot.
 --   * Record the rollback execution, the operator, the timestamp, and the
 --     baseline output in the change record.
 --   * Revert the matching application code changes (admin panel, student gating,

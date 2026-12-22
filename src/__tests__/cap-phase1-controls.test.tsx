@@ -234,7 +234,7 @@ describe('CAP Phase 1 admin controls', () => {
     expect(confirmSpy).toHaveBeenCalledTimes(3);
   });
 
-  it('saves the final submission deadline on an existing cycle without sending updated_at', async () => {
+  it('saves the final submission deadline on an existing cycle through admin_save_cap_cycle without direct table writes', async () => {
     const harness = createAdminHarness();
     clientRef.current = harness.client;
     const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
@@ -249,13 +249,32 @@ describe('CAP Phase 1 admin controls', () => {
     fireEvent.click(screen.getByRole('button', { name: /save cycle/i }));
 
     await waitFor(() => {
-      expect(harness.calls.some((call) => call.table === 'cap_settings' && call.action === 'update')).toBe(true);
+      expect(harness.rpcCalls.some((call) => call.name === 'admin_save_cap_cycle')).toBe(true);
     });
-    const updateCall = harness.calls.find((call) => call.table === 'cap_settings' && call.action === 'update');
-    const payload = updateCall?.payload as Record<string, unknown>;
-    expect(payload.final_submission_deadline).toBe(new Date('2027-02-01T10:00').toISOString());
-    expect('updated_at' in payload).toBe(false);
+    const rpcCall = harness.rpcCalls.find((call) => call.name === 'admin_save_cap_cycle');
+    expect(rpcCall?.args.p_id).toBe('cycle-1');
+    expect(rpcCall?.args.p_final_submission_deadline).toBe(new Date('2027-02-01T10:00').toISOString());
+    expect('updated_at' in (rpcCall?.args ?? {})).toBe(false);
+    expect(harness.calls.some((call) => call.table === 'cap_settings' && call.action !== 'select')).toBe(false);
     expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining('Save changes to this CAP cycle'));
+  });
+
+  it('creates a new cycle through admin_save_cap_cycle with a null id', async () => {
+    const harness = createAdminHarness();
+    clientRef.current = harness.client;
+    renderAdmin();
+
+    await screen.findByLabelText('Enable CAP registration');
+    fireEvent.click(screen.getByRole('tab', { name: 'Cycles & windows' }));
+    fireEvent.change(screen.getByLabelText('Cycle name'), { target: { value: 'CAP 2028' } });
+    fireEvent.click(screen.getByRole('button', { name: /save cycle/i }));
+
+    await waitFor(() => {
+      expect(harness.rpcCalls.some((call) => call.name === 'admin_save_cap_cycle')).toBe(true);
+    });
+    const rpcCall = harness.rpcCalls.find((call) => call.name === 'admin_save_cap_cycle');
+    expect(rpcCall?.args).toMatchObject({ p_id: null, p_name: 'CAP 2028' });
+    expect(harness.calls.some((call) => call.table === 'cap_settings' && call.action !== 'select')).toBe(false);
   });
 
   it('requires a mandatory reason in the emergency close dialog and calls the admin RPC', async () => {
@@ -321,6 +340,8 @@ describe('CAP Phase 1 admin controls', () => {
       {
         id: 'a1',
         actor_id: 'admin-1',
+        actor_email: 'admin@example.com',
+        actor_role: 'admin',
         table_name: 'module_settings',
         record_id: '11111111-1111-1111-1111-111111111111',
         action: 'UPDATE',
@@ -346,6 +367,7 @@ describe('CAP Phase 1 admin controls', () => {
     await screen.findByLabelText('Enable CAP registration');
     fireEvent.click(screen.getByRole('tab', { name: 'Audit trail' }));
     expect(await screen.findByText('module settings')).toBeTruthy();
+    expect(screen.getByText('admin@example.com · admin')).toBeTruthy();
     expect(screen.getByText(/Server outage/)).toBeTruthy();
   });
 });

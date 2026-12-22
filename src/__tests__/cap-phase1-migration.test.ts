@@ -118,9 +118,9 @@ describe('migration 202612220001 — cap_settings.updated_at fix', () => {
   });
 
   it('stops the admin panel from sending updated_at when updating a cycle', () => {
-    const updateCall = panel.match(/supabase\.from\('cap_settings'\)\.update\(([^)]*)\)/)?.[1] ?? '';
-    expect(updateCall).toBe('payload');
+    expect(panel).not.toMatch(/supabase\.from\('cap_settings'\)\.(?:update|insert|upsert)\(/);
     expect(panel).not.toContain('...payload, updated_at');
+    expect(panel).toContain("rpc('admin_save_cap_cycle'");
     expect(panel).toContain("rpc('admin_set_cap_module_enabled'");
   });
 });
