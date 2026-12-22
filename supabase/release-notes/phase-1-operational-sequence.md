@@ -94,8 +94,10 @@ using `admin_set_module_setting`).
      the independent Option Form switch are unchanged; CAP remains OFF.
 7. Rehearse rollback on staging before touching production: revert the staging
    app to the pre-Phase-1 build, then run R3, then R2, then R1 (each in a single
-   transaction with stop on error), verify the staging schema returns to the
-   captured baseline, and re-apply 001 → 002 → 003 if staging must stay current.
+   transaction with stop on error), verify the staging schema and privileges
+   match the captured baseline except for the four intentionally retained
+   differences listed under "Rollback reconciliation criteria" below, and
+   re-apply 001 → 002 → 003 if staging must stay current.
 
 ### Staging exit criteria
 
@@ -103,8 +105,10 @@ using `admin_set_module_setting`).
 - Post-apply verification matches the approved delta and setting values are
   unchanged (CAP switches OFF).
 - Staging app tests pass.
-- Rollback rehearsal on staging completed successfully (or a dated decision to
-  skip it is recorded with compensating approval).
+- Rollback rehearsal on staging completed successfully — judged by the
+  rollback reconciliation criteria, not by an exact schema match with the
+  original baseline — or a dated decision to skip it is recorded with
+  compensating approval.
 
 ## Production prerequisites and sequence
 
@@ -165,8 +169,32 @@ If a rollback is required:
    missing, and it archives populated Phase 1 `cap_settings` rows before
    dropping the Phase 1 columns.
 5. Run the read-only verification script again and compare with the captured
-   pre-Phase-1 baseline.
+   pre-Phase-1 baseline using the rollback reconciliation criteria below.
 6. Record the execution log in the change record.
+
+### Rollback reconciliation criteria
+
+A completed full rollback (R3 → R2 → R1) is **not** expected to be an exact
+schema match with the original pre-Phase-1 baseline. It intentionally retains
+these four differences, and verification must not treat them as rollback
+failures:
+
+1. `cap_audit_log.actor_email` is retained (added by migration 002; R2 does not
+   drop the column).
+2. `cap_audit_log.actor_role` is retained (added by migration 002; R2 does not
+   drop the column).
+3. The `cap_audit_log.actor_id → auth.users` foreign key stays dropped (R2
+   intentionally does not restore it, so future auth-user deletions cannot
+   erase `actor_id` on historical audit rows).
+4. `public.cap_phase1_rollback_archive` remains in the schema (created and
+   populated by R1 to preserve archived `cap_settings` data; client roles have
+   no privileges on it).
+
+The rollback is considered successful when every other table, column, policy,
+privilege, function, trigger, and `module_settings` value matches the captured
+baseline, and `cap_registration_enabled` and `cap_option_form_enabled` remain
+`false`. Record any other difference from the baseline as a rollback failure to
+investigate.
 
 ### Emergency notes
 
